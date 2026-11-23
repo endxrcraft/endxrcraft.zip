@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Luciole</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+/* Mise en page : la mare remplit l'écran, le texte se pose en bas à gauche sur un voile sombre. */
+:root {
+  --night: #070b14;
+  --pond: #10293a;
+  --glow: #f4e58a;
+  --moss: #b9e36a;
+  --text: #e8efe2;
+  --muted: #9fb3ad;
+  --warn: #ff9a6b;
+  --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
+  --font-body: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+[hidden] { display: none !important; }
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--night);
+  color: var(--text);
+  font-family: var(--font-body);
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+.label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.hud {
+  position: fixed; top: 0; left: 0; right: 0;
+  display: flex; justify-content: space-between; align-items: flex-start;
+  padding: 14px 18px;
+  pointer-events: none;
+}
+.num {
+  display: block;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 58px;
+  line-height: 1;
+  color: var(--glow);
+  font-variant-numeric: tabular-nums;
+  transform-origin: left center;
+  text-shadow: 0 0 22px rgba(244, 229, 138, 0.35);
+}
+.num.sm { font-size: 30px; color: var(--text); text-shadow: none; }
+.num.pop { animation: pop 0.25s ease-out; }
+@keyframes pop { from { transform: scale(1.3); } to { transform: scale(1); } }
+.best { text-align: right; }
+
+.meter {
+  position: fixed; left: 18px; bottom: 18px;
+  width: min(240px, 52vw);
+  pointer-events: none;
+}
+.bar { margin-top: 6px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 100%; transform-origin: left center; background: var(--glow); border-radius: inherit; }
+.meter.low .bar i { background: var(--warn); }
+
+.panel {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  padding: 90px 24px 28px;
+  background: linear-gradient(to top, rgba(5, 7, 14, 0.94) 0%, rgba(5, 7, 14, 0.86) 62%, rgba(5, 7, 14, 0) 100%);
+}
+.panel-inner { max-width: 520px; }
+h1 {
+  margin: 0 0 12px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(60px, 13vw, 108px);
+  line-height: 0.9;
+  color: var(--glow);
+  text-shadow: 0 0 34px rgba(244, 229, 138, 0.4);
+  text-wrap: balance;
+}
+.lede { margin: 0; font-size: 17px; line-height: 1.5; max-width: 42ch; }
+.stat { margin: 10px 0 0; font-size: 16px; font-weight: 600; color: var(--moss); }
+button {
+  margin-top: 20px;
+  padding: 13px 30px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--glow);
+  color: #1b1a08;
+  font: 600 16px var(--font-body);
+  cursor: pointer;
+  box-shadow: 0 0 24px rgba(244, 229, 138, 0.3);
+}
+button:hover { filter: brightness(1.08); }
+button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+.hint { margin: 14px 0 0; font-size: 14px; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .num.pop { animation: none; }
+}
+</style>
+</head>
+<body>
+<canvas id="cv" role="img" aria-label="Une mare de nuit où tu guides une luciole"></canvas>
+
+<div class="hud" id="hud" hidden>
+  <div class="score"><span class="label">Lucioles</span><span class="num" id="score">0</span></div>
+  <div class="best"><span class="label">Record</span><span class="num sm" id="best">0</span></div>
+</div>
+
+<div class="meter" id="meter" hidden>
+  <span class="label">Lumière</span>
+  <div class="bar" id="bar" role="progressbar" aria-label="Lumière restante" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="fill"></i></div>
+</div>
+
+<section class="panel" id="panel" aria-live="polite">
+  <div class="panel-inner">
+    <h1 id="title">Luciole</h1>
+    <p class="lede" id="lede"></p>
+    <p class="stat" id="stat" hidden></p>
+    <button id="go" type="button">Jouer</button>
+    <p class="hint">Souris ou doigt pour te déplacer. Au clavier, flèches ou ZQSD.</p>
+  </div>
+</section>
+
+<script>
+(() => {
+'use strict';
+
+const $ = id => document.getElementById(id);
+const cv = $('cv');
+const ctx = cv.getContext('2d');
+const el = {
+  hud: $('hud'), score: $('score'), best: $('best'),
+  meter: $('meter'), bar: $('bar'), fill: $('fill'),
+  panel: $('panel'), title: $('title'), lede: $('lede'), stat: $('stat'), go: $('go')
+};
+const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+
+let W = 800, H = 600, S = 1, dpr = 1;
+let best = 0;
+try { best = parseInt(localStorage.getItem('luciole-best') || '0', 10) || 0; } catch (e) {}
+
+let mode = 'title';            // title | play | over
+let t = 0, elapsed = 0, score = 0, L = 1;
+let boost = 0, hit = 0, inv = 0, overAt = 0, flyTimer = 0, stepT = 0, lightR = 200;
+const P = { x: 0, y: 0, vx: 0, vy: 0 };
+let trail = [], flies = [], shadows = [], ripples = [], sparks = [], pads = [];
+const keys = {};
+const ptr = { x: 0, y: 0, active: false };
+
+function rng(seed) {
+  return () => {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let r = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    r = r + Math.imul(r ^ r >>> 7, 61 | r) ^ r;
+    return ((r ^ r >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+function makePads() {
+  const r = rng(7);
+  pads = [];
+  const n = Math.round(W * H / 36000) + 8;
+  for (let i = 0; i < n; i++) {
+    pads.push({ x: r() * W, y: r() * H, r: (14 + r() * 30) * S, a: r() * TAU, c: r() });
+  }
+}
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth || 800;
+  H = window.innerHeight || 600;
+  cv.width = Math.round(W * dpr);
+  cv.height = Math.round(H * dpr);
+  S = clamp(Math.min(W, H) / 600, 0.7, 1.5);
+  makePads();
+  P.x = clamp(P.x, 20, W - 20);
+  P.y = clamp(P.y, 20, H - 20);
+}
+
+/* ---------- Spawning ---------- */
+
+function spawnFly() {
+  let x, y, tries = 0;
+  do {
+    x = rand(40 * S, W - 40 * S);
+    y = rand(80 * S, H - 60 * S);
+    tries++;
+  } while (tries < 24 && Math.hypot(x - P.x, y - P.y) < 170 * S);
+  flies.push({ x, y, bx: x, by: y, ph: rand(0, TAU), life: rand(13, 18), age: 0, wob: rand(0.4, 0.9) });
+}
+
+function spawnShadow() {
+  let x, y, tries = 0;
+  do {
+    x = rand(30 * S, W - 30 * S);
+    y = rand(30 * S, H - 30 * S);
+    tries++;
+  } while (tries < 30 && Math.hypot(x - P.x, y - P.y) < 260 * S);
+  const a = rand(0, TAU);
+  shadows.push({ x, y, vx: Math.cos(a) * 30 * S, vy: Math.sin(a) * 30 * S, r: rand(20, 30) * S, ph: rand(0, TAU), turn: a });
+}
+
+function burst(x, y) {
+  for (let i = 0; i < 10; i++) {
+    const a = rand(0, TAU), s = rand(40, 140) * S;
+    sparks.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.35, 0.7), age: 0 });
+  }
+}
+
+/* ---------- State changes ---------- */
+
+function updateScore(pop) {
+  el.score.textContent = score;
+  el.best.textContent = Math.max(best, score);
+  if (pop && !reduce) {
+    el.score.classList.remove('pop');
+    void el.score.offsetWidth;
+    el.score.classList.add('pop');
+  }
+}
+
+function showPanel(kind, newBest) {
+  el.panel.hidden = false;
+  el.hud.hidden = true;
+  el.meter.hidden = true;
+  if (kind === 'title') {
+    el.title.textContent = 'Luciole';
+    el.lede.textContent = 'Ta lumière faiblit. Attrape les lucioles pour la rallumer. Les ombres se cachent dans le noir. Repère leurs yeux avant qu’elles te touchent.';
+    el.stat.hidden = true;
+    el.go.textContent = 'Jouer';
+  } else {
+    el.title.textContent = 'Nuit noire';
+    el.lede.textContent = score === 0
+      ? 'Aucune luciole cette fois.'
+      : 'Tu as attrapé ' + score + ' luciole' + (score > 1 ? 's' : '') + '.';
+    el.stat.hidden = false;
+    el.stat.textContent = newBest ? 'Nouveau record.' : 'Record : ' + best;
+    el.go.textContent = 'Rejouer';
+  }
+}
+
+function start() {
+  mode = 'play';
+  score = 0; L = 1; elapsed = 0; boost = 0; hit = 0; inv = 0; flyTimer = 0;
+  flies = []; shadows = []; ripples = []; sparks = [];
+  for (let i = 0; i < 3; i++) spawnFly();
+  el.panel.hidden = true;
+  el.hud.hidden = false;
+  el.meter.hidden = false;
+  el.go.blur();
+  updateScore(false);
+}
+
+function end() {
+  mode = 'over';
+  overAt = performance.now();
+  const newBest = score > best;
+  if (newBest) {
+    best = score;
+    try { localStorage.setItem('luciole-best', String(best)); } catch (e) {}
+  }
+  keys.arrowup = keys.arrowdown = keys.arrowleft = keys.arrowright = false;
+  showPanel('over', newBest);
+  try { el.go.focus({ preventScroll: true }); } catch (e) {}
+}
+
+function init() {
+  resize();
+  P.x = W * 0.5; P.y = H * 0.4;
+  for (let i = 0; i < 3; i++) spawnFly();
+  for (let i = 0; i < 2; i++) spawnShadow();
+  el.best.textContent = best;
+  showPanel('title', false);
+}
+
+/* ---------- Update ---------- */
+
+function steer(dt, auto) {
+  const k = n => keys[n] ? 1 : 0;
+  let max = 270 * S, dx = 0, dy = 0;
+  if (auto) {
+    max = 170 * S;
+    let tx = W * 0.5, ty = H * 0.4, bd = 1e9;
+    for (const f of flies) {
+      const d = Math.hypot(f.x - P.x, f.y - P.y);
+      if (d < bd) { bd = d; tx = f.x; ty = f.y; }
+    }
+    const ex = tx - P.x, ey = ty - P.y, d = Math.hypot(ex, ey);
+    if (d > 6) { const sp = Math.min(max, d * 3); dx = ex / d * sp; dy = ey / d * sp; }
+  } else {
+    const kx = k('arrowright') + k('d') - k('arrowleft') - k('q') - k('a');
+    const ky = k('arrowdown') + k('s') - k('arrowup') - k('z') - k('w');
+    if (kx || ky) {
+      const m = Math.hypot(kx, ky);
+      dx = kx / m * max; dy = ky / m * max;
+    } else if (ptr.active) {
+      const ex = ptr.x - P.x, ey = ptr.y - P.y, d = Math.hypot(ex, ey);
+      if (d > 4) { const sp = Math.min(max, d * 5); dx = ex / d * sp; dy = ey / d * sp; }
+    }
+  }
+  const a = Math.min(1, dt * 7);
+  P.vx += (dx - P.vx) * a;
+  P.vy += (dy - P.vy) * a;
+  P.x = clamp(P.x + P.vx * dt, 8, W - 8);
+  P.y = clamp(P.y + P.vy * dt, 8, H - 8);
+}
+
+function update(dt) {
+  t += dt;
+  boost = Math.max(0, boost - dt * 1.8);
+  hit = Math.max(0, hit - dt * 2.2);
+  inv = Math.max(0, inv - dt);
+  const playing = mode === 'play';
+
+  if (playing) {
+    elapsed += dt;
+    L -= (0.05 + Math.min(elapsed * 0.0005, 0.04)) * dt;
+  } else {
+    L += (0.7 - L) * Math.min(1, dt * 1.5);
+  }
+
+  steer(dt, !playing);
+
+  stepT += dt;
+  if (stepT > 0.3 && Math.hypot(P.vx, P.vy) > 50 * S) {
+    stepT = 0;
+    ripples.push({ x: P.x, y: P.y, a: 0, k: 0.45, al: 0.28 });
+  }
+  trail.push({ x: P.x, y: P.y });
+  if (trail.length > 14) trail.shift();
+
+  // Fireflies
+  for (let i = flies.length - 1; i >= 0; i--) {
+    const f = flies[i];
+    f.age += dt;
+    f.x = f.bx + Math.sin(t * f.wob + f.ph) * 26 * S;
+    f.y = f.by + Math.cos(t * f.wob * 1.3 + f.ph) * 18 * S;
+    if (f.age > f.life) { flies.splice(i, 1); continue; }
+    if (Math.hypot(f.x - P.x, f.y - P.y) < 18 * S) {
+      flies.splice(i, 1);
+      ripples.push({ x: f.x, y: f.y, a: 0, k: 1, al: 0.55 });
+      burst(f.x, f.y);
+      boost = 1;
+      if (playing) {
+        score++;
+        L = Math.min(1, L + 0.25);
+        updateScore(true);
+      }
+    }
+  }
+  if (flies.length < 3) {
+    flyTimer -= dt;
+    if (flyTimer <= 0) { spawnFly(); flyTimer = 0.5; }
+  }
+
+  // Shadows
+  const want = playing ? Math.min(2 + Math.floor(score / 3), 8) : 2;
+  while (shadows.length < want) spawnShadow();
+  const sp = Math.min(46 + score * 3.5, 100) * S;
+  const sense = 280 * S;
+  for (const s of shadows) {
+    const dx = P.x - s.x, dy = P.y - s.y, d = Math.hypot(dx, dy) || 1;
+    let tx, ty, k;
+    if (d < sense) {
+      tx = dx / d * sp; ty = dy / d * sp; k = Math.min(1, dt * 1.4);
+    } else {
+      s.turn += rand(-1, 1) * dt * 2;
+      tx = Math.cos(s.turn) * sp * 0.6; ty = Math.sin(s.turn) * sp * 0.6; k = Math.min(1, dt * 0.8);
+    }
+    s.vx += (tx - s.vx) * k;
+    s.vy += (ty - s.vy) * k;
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    let bounced = false;
+    if (s.x < s.r) { s.x = s.r; s.vx = Math.abs(s.vx); bounced = true; }
+    else if (s.x > W - s.r) { s.x = W - s.r; s.vx = -Math.abs(s.vx); bounced = true; }
+    if (s.y < s.r) { s.y = s.r; s.vy = Math.abs(s.vy); bounced = true; }
+    else if (s.y > H - s.r) { s.y = H - s.r; s.vy = -Math.abs(s.vy); bounced = true; }
+    if (bounced) s.turn = Math.atan2(s.vy, s.vx);
+
+    if (playing && inv <= 0 && d < s.r + 5 * S) {
+      L = Math.max(0, L - 0.22);
+      inv = 1.1;
+      hit = 1;
+      P.vx += dx / d * 260 * S;
+      P.vy += dy / d * 260 * S;
+      s.vx = -dx / d * sp * 2;
+      s.vy = -dy / d * sp * 2;
+    }
+  }
+
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    ripples[i].a += dt * 0.9;
+    if (ripples[i].a >= 1) ripples.splice(i, 1);
+  }
+  for (let i = sparks.length - 1; i >= 0; i--) {
+    const p = sparks[i];
+    p.age += dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    const f = Math.max(0, 1 - dt * 2.5);
+    p.vx *= f; p.vy *= f;
+    if (p.age > p.life) sparks.splice(i, 1);
+  }
+
+  if (playing) {
+    const lv = clamp(L, 0, 1);
+    el.fill.style.transform = 'scaleX(' + lv.toFixed(3) + ')';
+    el.meter.classList.toggle('low', lv < 0.3);
+    el.bar.setAttribute('aria-valuenow', String(Math.round(lv * 100)));
+    if (L <= 0) end();
+  }
+}
+
+/* ---------- Draw ---------- */
+
+function drawPond() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#143447');
+  g.addColorStop(1, '#0c2230');
+  ctx.fillStyle = g;
+  ctx.fillRect(-12, -12, W + 24, H + 24);
+  for (const p of pads) {
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.arc(p.x, p.y, p.r, p.a + 0.35, p.a + TAU - 0.35);
+    ctx.closePath();
+    ctx.fillStyle = p.c > 0.5 ? '#2c6b55' : '#245c4c';
+    ctx.fill();
+  }
+}
+
+function drawShadow(s) {
+  const n = 10, pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = i / n * TAU;
+    const rr = s.r * (1 + 0.14 * Math.sin(t * 3 + i * 1.7 + s.ph) + 0.06 * Math.sin(t * 5.3 + i * 2.9));
+    pts.push({ x: s.x + Math.cos(a) * rr, y: s.y + Math.sin(a) * rr * 0.92 });
+  }
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const m0 = mid(pts[n - 1], pts[0]);
+  ctx.beginPath();
+  ctx.moveTo(m0.x, m0.y);
+  for (let i = 0; i < n; i++) {
+    const m = mid(pts[i], pts[(i + 1) % n]);
+    ctx.quadraticCurveTo(pts[i].x, pts[i].y, m.x, m.y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(3,4,10,0.94)';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(120,150,190,0.28)';
+  ctx.stroke();
+  drawEyes(s, 0.9);
+}
+
+function drawEyes(s, a) {
+  const sp = Math.hypot(s.vx, s.vy) || 1;
+  const ux = s.vx / sp, uy = s.vy / sp;
+  const fx = s.x + ux * s.r * 0.35, fy = s.y + uy * s.r * 0.35;
+  const px = -uy * s.r * 0.3, py = ux * s.r * 0.3;
+  ctx.fillStyle = 'rgba(220,235,255,' + a + ')';
+  ctx.beginPath(); ctx.arc(fx + px, fy + py, 2.6 * S, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(fx - px, fy - py, 2.6 * S, 0, TAU); ctx.fill();
+}
+
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (!reduce && hit > 0) {
+    ctx.translate((Math.random() - 0.5) * hit * 8 * S, (Math.random() - 0.5) * hit * 8 * S);
+  }
+  drawPond();
+
+  for (const r of ripples) {
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, (8 + r.a * 150 * r.k) * S, 0, TAU);
+    ctx.strokeStyle = 'rgba(200,240,225,' + (r.al * (1 - r.a)).toFixed(3) + ')';
+    ctx.lineWidth = 2 * S * (1 - r.a) + 0.5;
+    ctx.stroke();
+  }
+  for (const s of shadows) drawShadow(s);
+
+  // Darkness with a hole around the firefly
+  let flick = Math.sin(t * 2.1) * 2 * S;
+  if (!reduce && mode === 'play' && L < 0.3) flick = Math.sin(t * 37) * 4 * S * (0.3 - L) / 0.3;
+  if (reduce) flick = 0;
+  const r = Math.max(24 * S, (46 + 190 * Math.pow(clamp(L, 0, 1), 0.8)) * S * (1 + 0.22 * boost) * (1 - 0.3 * hit) + flick);
+  lightR = r;
+  const dark = ctx.createRadialGradient(P.x, P.y, r * 0.08, P.x, P.y, r);
+  dark.addColorStop(0, 'rgba(4,6,14,0)');
+  dark.addColorStop(0.5, 'rgba(4,6,14,0.08)');
+  dark.addColorStop(0.8, 'rgba(4,6,14,0.6)');
+  dark.addColorStop(1, 'rgba(4,6,14,0.965)');
+  ctx.fillStyle = dark;
+  ctx.fillRect(-12, -12, W + 24, H + 24);
+
+  // Eyes glint at the edge of the dark
+  for (const s of shadows) {
+    const d = Math.hypot(s.x - P.x, s.y - P.y);
+    if (d > r * 0.85) {
+      const a = clamp(1 - (d - r * 0.85) / (r * 0.8), 0, 1) * 0.55;
+      if (a > 0.02) drawEyes(s, a.toFixed(3));
+    }
+  }
+
+  ctx.globalCompositeOperation = 'lighter';
+
+  const warm = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, r * 1.05);
+  warm.addColorStop(0, 'rgba(255,210,120,0.34)');
+  warm.addColorStop(0.35, 'rgba(255,200,110,0.12)');
+  warm.addColorStop(1, 'rgba(255,190,100,0)');
+  ctx.fillStyle = warm;
+  ctx.fillRect(P.x - r * 1.1, P.y - r * 1.1, r * 2.2, r * 2.2);
+
+  for (const f of flies) {
+    const fade = clamp((f.life - f.age) / 3, 0, 1) * clamp(f.age / 0.6, 0, 1);
+    const a = fade * (0.65 + 0.35 * Math.sin(t * 3.2 + f.ph));
+    if (a <= 0.01) continue;
+    const gr = 32 * S;
+    const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, gr);
+    g.addColorStop(0, 'rgba(244,240,140,' + (0.85 * a).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(244,240,140,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(f.x - gr, f.y - gr, gr * 2, gr * 2);
+    ctx.fillStyle = 'rgba(255,250,190,' + a.toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(f.x, f.y, 3 * S, 0, TAU); ctx.fill();
+  }
+
+  for (const p of sparks) {
+    const a = 1 - p.age / p.life;
+    ctx.fillStyle = 'rgba(255,240,160,' + a.toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2 * S, 0, TAU); ctx.fill();
+  }
+
+  for (let i = 0; i < trail.length; i++) {
+    const k = i / trail.length, q = trail[i];
+    ctx.fillStyle = 'rgba(255,225,140,' + (0.25 * k).toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(q.x, q.y, (1 + 3 * k) * S, 0, TAU); ctx.fill();
+  }
+  const blink = inv > 0 && Math.floor(t * 14) % 2 === 0;
+  const pa = blink ? 0.35 : 1;
+  const pg = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, 22 * S);
+  pg.addColorStop(0, 'rgba(255,235,170,' + (0.8 * pa).toFixed(3) + ')');
+  pg.addColorStop(1, 'rgba(255,235,170,0)');
+  ctx.fillStyle = pg;
+  ctx.fillRect(P.x - 22 * S, P.y - 22 * S, 44 * S, 44 * S);
+  ctx.fillStyle = 'rgba(255,252,232,' + pa + ')';
+  ctx.beginPath(); ctx.arc(P.x, P.y, 4.5 * S, 0, TAU); ctx.fill();
+
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+/* ---------- Input ---------- */
+
+const MOVE = ['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'z', 'q', 's', 'd', 'w', 'a'];
+
+function canRestart() {
+  return mode === 'title' || (mode === 'over' && performance.now() - overAt > 700);
+}
+
+function setPtr(e) {
+  const rc = cv.getBoundingClientRect();
+  ptr.x = e.clientX - rc.left;
+  ptr.y = e.clientY - rc.top - (e.pointerType !== 'mouse' ? 70 * S : 0);
+}
+
+cv.addEventListener('pointerdown', e => {
+  setPtr(e);
+  ptr.active = true;
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (canRestart()) start();
+});
+cv.addEventListener('pointermove', e => {
+  setPtr(e);
+  if (e.pointerType === 'mouse') ptr.active = true;
+});
+const release = e => { if (e.pointerType !== 'mouse') ptr.active = false; };
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') ptr.active = false; });
+
+el.go.addEventListener('click', () => { if (canRestart()) start(); });
+
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowup' || k === 'arrowdown' || k === 'arrowleft' || k === 'arrowright' || k === ' ') e.preventDefault();
+  if (MOVE.includes(k)) {
+    keys[k] = true;
+    if (mode !== 'play' && canRestart()) start();
+  } else if ((k === 'enter' || k === ' ') && document.activeElement !== el.go && canRestart()) {
+    start();
+  }
+});
+window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; ptr.active = false; });
+window.addEventListener('resize', resize);
+
+/* ---------- Loop ---------- */
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+document.addEventListener('visibilitychange', () => { last = performance.now(); });
+
+function boot(data) {
+  if (data && typeof data.best === 'number') best = Math.max(best, data.best);
+  init();
+  last = performance.now();
+  requestAnimationFrame(frame);
+}
+
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ best }));
+if (hot && hot.ready) hot.ready(boot); else boot(hot && hot.data ? hot.data : {});
+})();
+</script>
+</body>
+</html>
